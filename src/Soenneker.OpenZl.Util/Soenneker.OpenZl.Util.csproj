@@ -48,7 +48,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Gen.EnumValues" Version="11.0.70" />
+        <PackageReference Include="Soenneker.Gen.EnumValues" Version="11.0.71" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="Soenneker.OpenZl.Linux" Version="11.0.31" PrivateAssets="analyzers;build" />
