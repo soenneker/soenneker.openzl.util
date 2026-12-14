@@ -265,16 +265,20 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
             Alive(); fixed (byte* data = bundle) NativeErrors.Check(NativeMethods.ZL_Compressor_loadDictBundle(_handle, data, (nuint)bundle.Length), r => NativeMethods.ZL_Compressor_getErrorContextString(_handle, r));
         }
     }
-    public byte[] Serialize() => Serialize(false);
-    public string ToJson() => Encoding.UTF8.GetString(Serialize(true)).TrimEnd('\0');
-    private byte[] Serialize(bool json)
+    public byte[] Serialize() => Serialize(false, static data => data.ToArray());
+    public string ToJson() => Serialize(true, static data => Encoding.UTF8.GetString(data.TrimEnd((byte)0)));
+
+    private TResult Serialize<TResult>(bool json, Func<ReadOnlySpan<byte>, TResult> convert)
     {
         lock (_gate)
         {
             Alive(); using var serializer = new SerializerHandle(); byte* data = null; nuint size = 0;
             var r = json ? NativeMethods.ZL_CompressorSerializer_serializeToJson(serializer, _handle, &data, &size) : NativeMethods.ZL_CompressorSerializer_serialize(serializer, _handle, &data, &size);
-            NativeErrors.Check(r, e => NativeMethods.ZL_CompressorSerializer_getErrorContextString(serializer, e));
-            return new ReadOnlySpan<byte>(data, checked((int)size)).ToArray();
+            if (r.Code != 0)
+                NativeErrors.Check(r, e => NativeMethods.ZL_CompressorSerializer_getErrorContextString(serializer, e));
+
+            // Consume the native buffer while the serializer still owns it.
+            return convert(new ReadOnlySpan<byte>(data, checked((int)size)));
         }
     }
     public void Dispose() { lock (_gate) { ResetContext(); _handle.Dispose(); } }
