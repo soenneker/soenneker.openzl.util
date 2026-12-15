@@ -48,10 +48,10 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Gen.EnumValues" Version="11.0.75" />
+        <PackageReference Include="Soenneker.Gen.EnumValues" Version="11.0.77" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="Soenneker.OpenZl.Linux" Version="11.0.31" PrivateAssets="analyzers;build" />
-        <PackageReference Include="Soenneker.OpenZl.Windows" Version="11.0.100" PrivateAssets="analyzers;build" />
+        <PackageReference Include="Soenneker.OpenZl.Windows" Version="11.0.101" PrivateAssets="analyzers;build" />
     </ItemGroup>
 </Project>
