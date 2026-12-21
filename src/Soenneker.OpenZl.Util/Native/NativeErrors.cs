@@ -4,9 +4,12 @@ namespace Soenneker.OpenZl.Util.Native;
 
 internal static class NativeErrors
 {
-    internal static nuint Check(NativeReport report, Func<NativeReport, nint>? message = null)
+    internal static void Throw(NativeReport report, nint message) =>
+        throw new OpenZlException(report.Code, Marshal.PtrToStringUTF8(message) ?? $"OpenZL error {report.Code}.");
+
+    internal static nuint Check(NativeReport report)
     {
-        if (report.Code != 0) throw new OpenZlException(report.Code, message == null ? $"OpenZL error {report.Code}." : Marshal.PtrToStringUTF8(message(report)) ?? $"OpenZL error {report.Code}.");
+        if (report.Code != 0) throw new OpenZlException(report.Code, $"OpenZL error {report.Code}.");
         return report.Value;
     }
     internal static nuint CheckCompression(NativeReport report, CompressionContextHandle context)

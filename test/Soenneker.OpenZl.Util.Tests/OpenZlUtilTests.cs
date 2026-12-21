@@ -79,6 +79,28 @@ public sealed class OpenZlUtilTests
         Require(failed);
     }
     [Test]
+    public void TypedDecodingEnforcesFrameLimitsBeforeReturningData()
+    {
+        byte[] frame = _util.Compress(new[] { new OpenZlData(new byte[128]), new OpenZlData(new byte[256]) });
+        Require(_util.Inspect(frame).Outputs.Count == 2);
+        try
+        {
+            _util.DecompressTyped(frame, new() { MaxOutputs = 1 });
+            throw new InvalidOperationException("Expected output count limit.");
+        }
+        catch (InvalidDataException) { }
+
+        try
+        {
+            _util.DecompressTyped(frame, new() { MaxOutputBytes = 383 });
+            throw new InvalidOperationException("Expected aggregate size limit.");
+        }
+        catch (InvalidDataException) { }
+
+        Require(_util.DecompressTyped(frame, new() { MaxOutputs = 2, MaxOutputBytes = 384 }).Count == 2);
+    }
+
+    [Test]
     public void RejectsMalformedDictionaryBundles()
     {
         byte[] frame = _util.Compress(new byte[100]); bool failed = false;

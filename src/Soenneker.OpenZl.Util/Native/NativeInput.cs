@@ -3,13 +3,15 @@ using System;
 using System.Buffers;
 namespace Soenneker.OpenZl.Util.Native;
 
-internal sealed unsafe class NativeInput : IDisposable
+// Owned by one pooled array slot. Dispose in place so the pin handles are never copied.
+internal unsafe struct NativeInput : IDisposable
 {
     private MemoryHandle _bytes;
     private MemoryHandle _lengths;
     internal nint Handle { get; private set; }
     internal NativeInput(OpenZlData data)
     {
+        this = default;
         try
         {
             _bytes = data.Bytes.Pin(); _lengths = data.StringLengths.Pin();

@@ -84,15 +84,15 @@ internal static unsafe class NativeMethods
     [DllImport("openzl", CallingConvention = CallingConvention.Cdecl)]
     internal static extern void ZL_FrameInfo_free(nint value);
     [DllImport("openzl", CallingConvention = CallingConvention.Cdecl)]
-    internal static extern NativeReport ZL_FrameInfo_getFormatVersion(FrameInfoHandle info);
+    internal static extern NativeReport ZL_FrameInfo_getFormatVersion(nint info);
     [DllImport("openzl", CallingConvention = CallingConvention.Cdecl)]
-    internal static extern NativeReport ZL_FrameInfo_getNumOutputs(FrameInfoHandle info);
+    internal static extern NativeReport ZL_FrameInfo_getNumOutputs(nint info);
     [DllImport("openzl", CallingConvention = CallingConvention.Cdecl)]
-    internal static extern NativeReport ZL_FrameInfo_getOutputType(FrameInfoHandle info, int output);
+    internal static extern NativeReport ZL_FrameInfo_getOutputType(nint info, int output);
     [DllImport("openzl", CallingConvention = CallingConvention.Cdecl)]
-    internal static extern NativeReport ZL_FrameInfo_getDecompressedSize(FrameInfoHandle info, int output);
+    internal static extern NativeReport ZL_FrameInfo_getDecompressedSize(nint info, int output);
     [DllImport("openzl", CallingConvention = CallingConvention.Cdecl)]
-    internal static extern NativeReport ZL_FrameInfo_getNumElts(FrameInfoHandle info, int output);
+    internal static extern NativeReport ZL_FrameInfo_getNumElts(nint info, int output);
     [DllImport("openzl", CallingConvention = CallingConvention.Cdecl)]
     internal static extern NativeReport ZL_getCompressedSize(byte* src, nuint size);
     [DllImport("openzl", CallingConvention = CallingConvention.Cdecl)]
@@ -125,10 +125,4 @@ internal static unsafe class NativeMethods
     internal static extern NativeReport ZL_CCtx_compress(CompressionContextHandle context, byte* dst, nuint capacity, byte* src, nuint size);
     [DllImport("openzl", CallingConvention = CallingConvention.Cdecl)]
     internal static extern NativeReport ZL_DCtx_decompress(DecompressionContextHandle context, byte* dst, nuint capacity, byte* src, nuint size);
-    [DllImport("openzl", EntryPoint = "ZL_FrameInfo_getNumOutputs", CallingConvention = CallingConvention.Cdecl)]
-    internal static extern NativeReport FrameInfoGetNumOutputs(nint info);
-    [DllImport("openzl", EntryPoint = "ZL_FrameInfo_getOutputType", CallingConvention = CallingConvention.Cdecl)]
-    internal static extern NativeReport FrameInfoGetOutputType(nint info, int output);
-    [DllImport("openzl", EntryPoint = "ZL_FrameInfo_getDecompressedSize", CallingConvention = CallingConvention.Cdecl)]
-    internal static extern NativeReport FrameInfoGetDecompressedSize(nint info, int output);
 }

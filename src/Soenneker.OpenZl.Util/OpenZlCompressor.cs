@@ -26,8 +26,11 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
         try
         {
             using var deserializer = new DeserializerHandle();
+            NativeReport report;
             fixed (byte* p = data, b = bundle)
-                NativeErrors.Check(NativeMethods.ZL_CompressorDeserializer_deserialize(deserializer, _handle, p, (nuint)data.Length, b, (nuint)bundle.Length), r => NativeMethods.ZL_CompressorDeserializer_getErrorContextString(deserializer, r));
+                report = NativeMethods.ZL_CompressorDeserializer_deserialize(deserializer, _handle, p, (nuint)data.Length, b, (nuint)bundle.Length);
+            if (report.Code != 0)
+                NativeErrors.Throw(report, NativeMethods.ZL_CompressorDeserializer_getErrorContextString(deserializer, report));
         }
         catch { _handle.Dispose(); throw; }
     }
@@ -46,13 +49,22 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
     }
     private uint CheckId(NativeIdResult result)
     {
-        if (result.Code != 0) NativeErrors.Check(new NativeReport { Code = result.Code, ErrorInfo = result.ErrorInfo }, r => NativeMethods.ZL_Compressor_getErrorContextString(_handle, r));
+        if (result.Code != 0) CheckCompressor(new NativeReport { Code = result.Code, ErrorInfo = result.ErrorInfo });
         return result.Value;
     }
+    private void CheckCompressor(NativeReport report)
+    {
+        if (report.Code != 0)
+            NativeErrors.Throw(report, NativeMethods.ZL_Compressor_getErrorContextString(_handle, report));
+    }
+
     private static byte[]? Name(string? name)
     {
         if (name?.Contains('\0') == true) throw new ArgumentException("Name contains a null character.", nameof(name));
-        return name == null ? null : Encoding.UTF8.GetBytes(name + "\0");
+        if (name == null) return null;
+        var utf8 = new byte[checked(Encoding.UTF8.GetByteCount(name) + 1)];
+        Encoding.UTF8.GetBytes(name, utf8);
+        return utf8;
     }
     public OpenZlNodeReference GetNode(OpenZlNode node)
     {
@@ -76,13 +88,17 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
     {
         lock (_gate)
         {
-            Alive(); using var scope = new NativeParameterScope(parameters);
-            uint[] graphs = new uint[customGraphs?.Count ?? 0], nodes = new uint[customNodes?.Count ?? 0];
+            Alive();
+            using var scope = parameters is null ? null : new NativeParameterScope(parameters);
+            int graphCount = customGraphs?.Count ?? 0;
+            int nodeCount = customNodes?.Count ?? 0;
+            Span<uint> graphs = (uint)graphCount <= 128 ? stackalloc uint[graphCount] : new uint[graphCount];
+            Span<uint> nodes = (uint)nodeCount <= 128 ? stackalloc uint[nodeCount] : new uint[nodeCount];
             for (int i = 0; i < graphs.Length; i++) graphs[i] = Id(customGraphs![i]);
             for (int i = 0; i < nodes.Length; i++) nodes[i] = Id(customNodes![i]);
             fixed (byte* n = Name(name)) fixed (uint* g = graphs, c = nodes)
             {
-                var options = new NativeGraphParameters { Name = n, Local = scope.Pointer, Graphs = g, GraphCount = (nuint)graphs.Length, Nodes = c, NodeCount = (nuint)nodes.Length };
+                var options = new NativeGraphParameters { Name = n, Local = scope == null ? null : scope.Pointer, Graphs = g, GraphCount = (nuint)graphs.Length, Nodes = c, NodeCount = (nuint)nodes.Length };
                 return new(this, CheckId(NativeMethods.ZL_Compressor_parameterizeGraph(_handle, Id(graph), &options)));
             }
         }
@@ -93,7 +109,9 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
         lock (_gate)
         {
             Alive(); if (nodes.Count == 0) throw new ArgumentException("At least one node is required.", nameof(nodes));
-            uint[] ids = new uint[nodes.Count]; for (int i = 0; i < ids.Length; i++) ids[i] = Id(nodes[i]);
+            int count = nodes.Count;
+            Span<uint> ids = (uint)count <= 256 ? stackalloc uint[count] : new uint[count];
+            for (int i = 0; i < ids.Length; i++) ids[i] = Id(nodes[i]);
             fixed (uint* p = ids) return Registered(NativeMethods.ZL_Compressor_registerStaticGraph_fromPipelineNodes1o(_handle, p, (nuint)ids.Length, Id(successor)));
         }
     }
@@ -106,7 +124,8 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
         lock (_gate)
         {
             Alive(); if (nodes.IsEmpty) throw new ArgumentException("At least one node is required.", nameof(nodes));
-            uint[] ids = new uint[nodes.Length];
+            int count = nodes.Length;
+            Span<uint> ids = (uint)count <= 256 ? stackalloc uint[count] : new uint[count];
             for (int i = 0; i < ids.Length; i++) { if (nodes[i] is null || !OpenZlNode.IsDefined(nodes[i].Value) || nodes[i].Value < 2) throw new ArgumentOutOfRangeException(nameof(nodes)); ids[i] = nodes[i].Value; }
             fixed (uint* p = ids) return Registered(NativeMethods.ZL_Compressor_registerStaticGraph_fromPipelineNodes1o(_handle, p, (nuint)ids.Length, Id(successor)));
         }
@@ -117,14 +136,16 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
         lock (_gate)
         {
             Alive(); if (node is null || !OpenZlNode.IsDefined(node.Value) || node.Value < 2) throw new ArgumentOutOfRangeException(nameof(node));
-            uint[] ids = new uint[successors.Count]; for (int i = 0; i < ids.Length; i++) ids[i] = Id(successors[i]);
+            int count = successors.Count;
+            Span<uint> ids = (uint)count <= 256 ? stackalloc uint[count] : new uint[count];
+            for (int i = 0; i < ids.Length; i++) ids[i] = Id(successors[i]);
             fixed (uint* p = ids) return Registered(NativeMethods.ZL_Compressor_registerStaticGraph_fromNode(_handle, node.Value, p, (nuint)ids.Length));
         }
     }
     private OpenZlGraphReference Registered(uint id) => id == 0 ? throw new OpenZlException(1, "Native graph registration failed.") : new(this, id);
     public void SelectGraph(OpenZlGraphReference graph)
     {
-        lock (_gate) { Alive(); NativeErrors.Check(NativeMethods.ZL_Compressor_selectStartingGraphID(_handle, Id(graph)), r => NativeMethods.ZL_Compressor_getErrorContextString(_handle, r)); _standardGraph = null; }
+        lock (_gate) { Alive(); CheckCompressor(NativeMethods.ZL_Compressor_selectStartingGraphID(_handle, Id(graph))); _standardGraph = null; }
     }
     public byte[] Compress(ReadOnlySpan<byte> data, OpenZlCompressionOptions? options = null)
     {
@@ -214,7 +235,7 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
         lock (_gate)
         {
             Alive();
-            var pinned = ArrayPool<NativeInput?>.Shared.Rent(count);
+            var pinned = ArrayPool<NativeInput>.Shared.Rent(count);
             Span<nint> refs = stackalloc nint[count];
             int initialized = 0;
             long total = 0;
@@ -227,7 +248,7 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
                     total = checked(total + input.Bytes.Length);
                     pinned[i] = new NativeInput(input);
                     initialized++;
-                    refs[i] = pinned[i]!.Handle;
+                    refs[i] = pinned[i].Handle;
                 }
                 int capacity = (int)Math.Min(options.MaxCompressedBytes, Math.Max(256, total + total / 100 + 65536));
                 while (true)
@@ -253,8 +274,8 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
             catch { ResetContext(); throw; }
             finally
             {
-                for (int i = 0; i < initialized; i++) { pinned[i]!.Dispose(); pinned[i] = null; }
-                ArrayPool<NativeInput?>.Shared.Return(pinned, clearArray: true);
+                for (int i = 0; i < initialized; i++) pinned[i].Dispose();
+                ArrayPool<NativeInput>.Shared.Return(pinned);
             }
         }
     }
@@ -262,7 +283,7 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
     {
         lock (_gate)
         {
-            Alive(); fixed (byte* data = bundle) NativeErrors.Check(NativeMethods.ZL_Compressor_loadDictBundle(_handle, data, (nuint)bundle.Length), r => NativeMethods.ZL_Compressor_getErrorContextString(_handle, r));
+            Alive(); fixed (byte* data = bundle) CheckCompressor(NativeMethods.ZL_Compressor_loadDictBundle(_handle, data, (nuint)bundle.Length));
         }
     }
     public byte[] Serialize() => Serialize(false, static data => data.ToArray());
@@ -275,7 +296,7 @@ public sealed unsafe class OpenZlCompressor : IOpenZlCompressor
             Alive(); using var serializer = new SerializerHandle(); byte* data = null; nuint size = 0;
             var r = json ? NativeMethods.ZL_CompressorSerializer_serializeToJson(serializer, _handle, &data, &size) : NativeMethods.ZL_CompressorSerializer_serialize(serializer, _handle, &data, &size);
             if (r.Code != 0)
-                NativeErrors.Check(r, e => NativeMethods.ZL_CompressorSerializer_getErrorContextString(serializer, e));
+                NativeErrors.Throw(r, NativeMethods.ZL_CompressorSerializer_getErrorContextString(serializer, r));
 
             // Consume the native buffer while the serializer still owns it.
             return convert(new ReadOnlySpan<byte>(data, checked((int)size)));

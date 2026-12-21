@@ -76,18 +76,14 @@ public sealed unsafe class OpenZlUtil : IOpenZlUtil
         {
             nuint compressed = NativeErrors.Check(NativeMethods.ZL_getCompressedSize(src, (nuint)frame.Length));
             if (compressed != (nuint)frame.Length) throw new InvalidDataException("Expected exactly one complete OpenZL frame.");
-            nint info = NativeMethods.ZL_FrameInfo_create(src, (nuint)frame.Length);
-            if (info == 0) throw new OpenZlException(10, "Invalid OpenZL frame header.");
-            try
-            {
-                if (NativeErrors.Check(NativeMethods.FrameInfoGetNumOutputs(info)) != 1 ||
-                    NativeErrors.Check(NativeMethods.FrameInfoGetOutputType(info, 0)) != (nuint)OpenZlDataType.SerialValue)
-                    throw new InvalidDataException("Frame requires typed decompression.");
-                nuint size = NativeErrors.Check(NativeMethods.FrameInfoGetDecompressedSize(info, 0));
-                if (size > (nuint)options.MaxOutputBytes) throw new InvalidDataException("Frame exceeds the configured output limit.");
-                return checked((int)size);
-            }
-            finally { NativeMethods.ZL_FrameInfo_free(info); }
+            using var handle = new FrameInfoHandle(src, frame.Length);
+            nint info = handle.Value;
+            if (NativeErrors.Check(NativeMethods.ZL_FrameInfo_getNumOutputs(info)) != 1 ||
+                NativeErrors.Check(NativeMethods.ZL_FrameInfo_getOutputType(info, 0)) != (nuint)OpenZlDataType.SerialValue)
+                throw new InvalidDataException("Frame requires typed decompression.");
+            nuint size = NativeErrors.Check(NativeMethods.ZL_FrameInfo_getDecompressedSize(info, 0));
+            if (size > (nuint)options.MaxOutputBytes) throw new InvalidDataException("Frame exceeds the configured output limit.");
+            return checked((int)size);
         }
     }
     private void DecompressSerial(ReadOnlySpan<byte> frame, Span<byte> output, int expectedSize, OpenZlDecompressionOptions options)
@@ -123,20 +119,29 @@ public sealed unsafe class OpenZlUtil : IOpenZlUtil
     }
     public OpenZlFrameInfo Inspect(ReadOnlySpan<byte> frame, OpenZlDecompressionOptions? options = null)
     {
+        ValidateFrame(frame, options ?? OpenZlDecompressionOptions.Default, includeMetadata: true, out OpenZlFrameInfo? info);
+        return info!;
+    }
+
+    private int ValidateFrame(ReadOnlySpan<byte> frame, OpenZlDecompressionOptions options, bool includeMetadata, out OpenZlFrameInfo? metadata)
+    {
         _decoders.ThrowIfDisposed();
-        options ??= OpenZlDecompressionOptions.Default; Validate(options);
+        Validate(options);
         if (frame.IsEmpty) throw new InvalidDataException("Frame is empty.");
         fixed (byte* src = frame)
         {
             long compressed = checked((long)NativeErrors.Check(NativeMethods.ZL_getCompressedSize(src, (nuint)frame.Length)));
             if (compressed != frame.Length) throw new InvalidDataException("Expected exactly one complete OpenZL frame.");
             long header = checked((long)NativeErrors.Check(NativeMethods.ZL_getHeaderSize(src, (nuint)frame.Length)));
-            using var info = new FrameInfoHandle(frame);
+            using var handle = new FrameInfoHandle(src, frame.Length);
+            nint info = handle.Value;
             int version = checked((int)NativeErrors.Check(NativeMethods.ZL_FrameInfo_getFormatVersion(info)));
             nuint count = NativeErrors.Check(NativeMethods.ZL_FrameInfo_getNumOutputs(info));
             if (count > (nuint)options.MaxOutputs) throw new InvalidDataException("Frame exceeds the output stream limit.");
-            var outputs = new OpenZlOutputInfo[(int)count]; long total = 0;
-            for (int i = 0; i < outputs.Length; i++)
+            int outputCount = checked((int)count);
+            OpenZlOutputInfo[]? outputs = includeMetadata ? new OpenZlOutputInfo[outputCount] : null;
+            long total = 0;
+            for (int i = 0; i < outputCount; i++)
             {
                 var type = OpenZlDataType.FromValue(checked((int)NativeErrors.Check(NativeMethods.ZL_FrameInfo_getOutputType(info, i))));
                 long size = checked((long)NativeErrors.Check(NativeMethods.ZL_FrameInfo_getDecompressedSize(info, i)));
@@ -144,14 +149,16 @@ public sealed unsafe class OpenZlUtil : IOpenZlUtil
                 if (type == OpenZlDataType.String && elements == null) throw new InvalidDataException("String frames without element counts cannot be decoded with bounded allocation.");
                 total = checked(total + size);
                 if (total > options.MaxOutputBytes || (type == OpenZlDataType.String && elements > options.MaxStringCount)) throw new InvalidDataException("Frame exceeds the configured output limit.");
-                outputs[i] = new(type, size, elements);
+                if (outputs != null) outputs[i] = new(type, size, elements);
             }
-            return new(version, compressed, header, Array.AsReadOnly(outputs));
+            metadata = outputs is null ? null : new(version, compressed, header, Array.AsReadOnly(outputs));
+            return outputCount;
         }
     }
     public IReadOnlyList<OpenZlData> DecompressTyped(ReadOnlySpan<byte> frame, OpenZlDecompressionOptions? options = null)
     {
-        options ??= OpenZlDecompressionOptions.Default; var info = Inspect(frame, options);
+        options ??= OpenZlDecompressionOptions.Default;
+        int outputCount = ValidateFrame(frame, options, includeMetadata: false, out _);
         using var loader = options.DictionaryBundle.IsEmpty ? null : new FatBundleHandle();
         DecompressionContextHandle ctx = _decoders.Rent();
         bool success = false;
@@ -166,7 +173,8 @@ public sealed unsafe class OpenZlUtil : IOpenZlUtil
             Check(NativeMethods.ZL_DCtx_setParameter(ctx, 2, options.CheckCompressedChecksum ? 1 : 2));
             Check(NativeMethods.ZL_DCtx_setParameter(ctx, 3, options.CheckContentChecksum ? 1 : 2));
             Check(NativeMethods.ZL_DCtx_setParameter(ctx, 4, options.EnableCodecFusion ? 1 : 2));
-            var buffers = new TypedBufferHandle?[info.Outputs.Count]; var refs = new nint[buffers.Length];
+            var buffers = new TypedBufferHandle?[outputCount];
+            Span<nint> refs = buffers.Length <= 128 ? stackalloc nint[buffers.Length] : new nint[buffers.Length];
             try
             {
                 for (int i = 0; i < buffers.Length; i++) { buffers[i] = new(); refs[i] = buffers[i]!.DangerousGetHandle(); }

@@ -1,13 +1,17 @@
 using System;
-using Microsoft.Win32.SafeHandles;
+
 namespace Soenneker.OpenZl.Util.Native;
 
-internal sealed unsafe class FrameInfoHandle : SafeHandleZeroOrMinusOneIsInvalid
+// The caller keeps the frame pinned for the full lifetime of this synchronous scope.
+internal readonly unsafe ref struct FrameInfoHandle
 {
-    public FrameInfoHandle(ReadOnlySpan<byte> bytes) : base(true)
+    internal nint Value { get; }
+
+    internal FrameInfoHandle(byte* frame, int length)
     {
-        fixed (byte* p = bytes) SetHandle(NativeMethods.ZL_FrameInfo_create(p, (nuint)bytes.Length));
-        if (IsInvalid) throw new OpenZlException(10, "Invalid OpenZL frame header.");
+        Value = NativeMethods.ZL_FrameInfo_create(frame, (nuint)length);
+        if (Value is 0 or -1) throw new OpenZlException(10, "Invalid OpenZL frame header.");
     }
-    protected override bool ReleaseHandle() { NativeMethods.ZL_FrameInfo_free(handle); return true; }
+
+    public void Dispose() => NativeMethods.ZL_FrameInfo_free(Value);
 }
